@@ -8,6 +8,25 @@ from mysql.connector import errorcode
 
 TABLE_NAME = "job_stats"
 VERSION_TABLE_NAME = "schema_version"
+SUMMARY_TABLE_NAME = "spider_summary"
+
+# The number of a spider's last runs that spider_summary summarizes.
+SUMMARY_RUNS = 8
+
+# The columns of spider_summary, in order, as summarize.py computes them.
+SUMMARY_COLUMNS = (
+    ("project", "VARCHAR(255) NOT NULL"),
+    ("spider", "VARCHAR(255) NOT NULL"),
+    ("last_end_time", "DATETIME"),
+    ("runs", "INT UNSIGNED NOT NULL"),
+    ("median_kept_ratio", "DOUBLE"),
+    ("median_items_per_response", "DOUBLE"),
+    ("closespider_errorcount_runs", "INT UNSIGNED NOT NULL"),
+    ("no_stats_runs", "INT UNSIGNED NOT NULL"),
+    ("zero_item_runs", "INT UNSIGNED NOT NULL"),
+    ("median_max_mem", "DOUBLE"),
+    ("median_run_seconds", "DOUBLE"),
+)
 
 COUNT_COLUMNS = ("number_scraped", "dropped", "warnings", "errors")
 
@@ -504,6 +523,62 @@ class DatabaseHandler:
         )
         self.insert_data(insert_query, data)
         return serialized
+
+    def fetch_last_runs(self):
+        # The last SUMMARY_RUNS runs by end time of each project and spider,
+        # from the rows of job_stats with a project: rows stored before #24
+        # have none. One dict per run, by column name. run_number counts the
+        # runs of a project and spider, as the server's collation compares
+        # them, from 1 for the latest by end time; the job ID breaks ties, so
+        # that the same runs are chosen every time. The runs of a project and
+        # spider follow each other, by run_number.
+        self.cursor.execute(
+            "SELECT run_number, project, spider, start_time, end_time,"
+            " number_scraped, dropped, responses, max_mem, finish_reason FROM ("
+            "    SELECT project, spider, start_time, end_time, number_scraped,"
+            "    dropped, responses, max_mem, finish_reason, ROW_NUMBER() OVER ("
+            "        PARTITION BY project, spider"
+            "        ORDER BY end_time DESC, job_id DESC"
+            "    ) AS run_number"
+            f"    FROM {TABLE_NAME} WHERE project IS NOT NULL"
+            ") AS runs WHERE run_number <= %s"
+            " ORDER BY project, spider, run_number",
+            (SUMMARY_RUNS,),
+        )
+        names = self.cursor.column_names
+        return [dict(zip(names, row)) for row in self.cursor.fetchall()]
+
+    def refill_spider_summary(self, rows):
+        # Replaces the rows of spider_summary with the given rows, one tuple
+        # per project and spider in the order of SUMMARY_COLUMNS, in one
+        # transaction, so that a reader sees either the old rows or the new
+        # ones. The table is created only when it is missing: a backup with
+        # mariadb-dump --single-transaction runs from another connection, and
+        # no CREATE, ALTER, DROP, RENAME or TRUNCATE TABLE may run during it.
+        # CREATE TABLE commits at once, so it runs before the transaction.
+        # The connection does not autocommit, so the DELETE and the INSERT
+        # are committed together.
+        if not self.table_exists(SUMMARY_TABLE_NAME):
+            definitions = [
+                f"{name} {column_type}" for name, column_type in SUMMARY_COLUMNS
+            ]
+            definitions.append("PRIMARY KEY (project, spider)")
+            self.cursor.execute(
+                f"CREATE TABLE {SUMMARY_TABLE_NAME} ({', '.join(definitions)})"
+            )
+        names = [name for name, _ in SUMMARY_COLUMNS]
+        try:
+            self.cursor.execute(f"DELETE FROM {SUMMARY_TABLE_NAME}")
+            if rows:
+                self.cursor.executemany(
+                    f"INSERT INTO {SUMMARY_TABLE_NAME} ({', '.join(names)})"
+                    f" VALUES ({', '.join(['%s'] * len(names))})",
+                    rows,
+                )
+            self.cnx.commit()
+        except mysql.connector.Error:
+            self.cnx.rollback()
+            raise
 
     def close(self):
         if self.cursor:
