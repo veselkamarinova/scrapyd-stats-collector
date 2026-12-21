@@ -1,3 +1,11 @@
+"""Fixtures of the test suite.
+
+A fixture states its data literally: a table of an earlier schema is the
+CREATE TABLE statement of the commit that introduced it, not one built by the
+collector. A test of an order uses rows in which every other order, such as
+job ID or start time, differs from the one tested.
+"""
+
 import base64
 import itertools
 import json

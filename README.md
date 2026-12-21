@@ -61,7 +61,7 @@ $ prek run --all-files
 ```
 
 The CI pipeline in `.github/workflows/ci.yml` runs prek on all files and the
-tests on every push and pull request.
+tests on every push to `main` and on every pull request.
 
 ### Tests
 
