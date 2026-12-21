@@ -47,6 +47,40 @@ To automatically format the code:
 $ black .
 ```
 
+prek runs Black, as configured in `prek.toml`, on the files of every commit
+once its Git hook is installed:
+
+```shell
+$ prek install
+```
+
+To run it on all files:
+
+```shell
+$ prek run --all-files
+```
+
+The CI pipeline in `.github/workflows/ci.yml` runs prek on all files and the
+tests on every push and pull request.
+
+### Tests
+
+The tests run `processing_logs.py` against a stub scrapyd server and
+`summarize.py` against fixtures, each on MariaDB 11.8 and MySQL 8.4. They
+start the database servers in containers with `testcontainers`, so they need
+Docker, or Podman with its API socket:
+
+```shell
+$ systemctl --user start podman.socket
+$ export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
+```
+
+To run the tests:
+
+```shell
+$ pytest
+```
+
 #### Ensure your MySQL server is running and accessible with the credentials provided in the `.env` file.
 
 The database user needs the SELECT, INSERT, CREATE, ALTER, INDEX and

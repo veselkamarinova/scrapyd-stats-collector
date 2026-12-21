@@ -1,4 +1,7 @@
 black==25.1.0
 mysql-connector-python==9.3.0
+prek==0.6.2
+pytest==9.2.0
 python-dotenv==1.1.0
 requests==2.32.3
+testcontainers[mysql]==4.15.0
